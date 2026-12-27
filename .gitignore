@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.suo
+*.log
+.env
+GameData/Vulcan/Plugins/*.dll
+GameData/Vulcan/Plugins/*.pdb
+GameData/zzzzVulcanParts/
