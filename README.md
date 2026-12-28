@@ -10,7 +10,7 @@ The plugin has no third-party runtime dependencies.
 
 Enable advanced mode of the editor's part catalogue. In it, find an orange tab with an anvil icon. Find an area designated "Vulcan weld zone" at the bottom of that tab. Pick up an assembly you're willing to weld (the root part must have at least one open node) and drop it into that area. Decide on its name, description, editor tabs it should be included in, what nodes to preserve, whether to simplify colliders and what modules to preserve. Weld it. The result should immediately appear in all editor tabs you selected.
 
-As of v0.3.8.0, Vulcan can reliably weld all stock parts except fairings and struts, and virtually all regular modded parts. Please note that while it is possible to preserve a limited selection of the member parts' modules in the resulting weld, animated parts (rollout solar panels/radiators, landing legs, engines) and functional parts (crew spaces, science experiments, panel solar panels/radiators) will lose their animations/functions and become structural dummies. 
+As of v0.3.10.0, Vulcan can reliably weld all stock parts except fairings and struts, and virtually all regular modded parts. Please note that while it is possible to preserve a limited selection of the member parts' modules in the resulting weld, animated parts (rollout solar panels/radiators, landing legs, engines) and functional parts (crew spaces, science experiments, panel solar panels/radiators) will lose their animations/functions and become structural dummies. 
 Support for the following mods has been verified:
 
 -Retooled 1.13.0;
