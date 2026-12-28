@@ -251,20 +251,32 @@ namespace Vulcan.Capture
             SkinnedMeshRenderer smr = target.GetComponent<SkinnedMeshRenderer>();
             if (smr != null && smr.enabled)
             {
+                bool hasBones = Rebuild.ModelSanitizer.UsesBoneSkinning(smr);
                 var baked = new Mesh { name = smr.name + "_ProcBaked" };
                 smr.BakeMesh(baked);
                 if (baked.vertexCount > 0)
                 {
-                    // BakeMesh already applies lossyScale to vertices.
                     int meshIdx = AddOrGetMesh(baked, vmeshList, vmeshIndexMap);
-                    ComputeLocalPose(target, partRoot, out Vector3 lp, out Quaternion lr, out _);
+                    ComputeLocalPose(target, partRoot, out Vector3 lp, out Quaternion lr, out Vector3 ls);
+
+                    // Bone-rigged BakeMesh already includes partRoot.lossyScale; cancel container scale to avoid double-scaling.
+                    Vector3 bakedLocalScale = ls;
+                    if (hasBones)
+                    {
+                        Vector3 pLossy = partRoot.lossyScale;
+                        bakedLocalScale = new Vector3(
+                            Mathf.Abs(pLossy.x) > 1e-6f ? 1f / pLossy.x : 1f,
+                            Mathf.Abs(pLossy.y) > 1e-6f ? 1f / pLossy.y : 1f,
+                            Mathf.Abs(pLossy.z) > 1e-6f ? 1f / pLossy.z : 1f
+                        );
+                    }
 
                     var rdef = new ProceduralRendererDef
                     {
                         MeshIndex = meshIdx,
                         LocalPosition = lp,
                         LocalRotation = lr,
-                        LocalScale = Vector3.one,
+                        LocalScale = bakedLocalScale,
                         Layer = target.gameObject.layer,
                         ShadowMode = smr.shadowCastingMode,
                         ReceiveShadows = smr.receiveShadows,

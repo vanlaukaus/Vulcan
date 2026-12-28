@@ -588,6 +588,19 @@ namespace Vulcan.Rebuild
                 CollectToDestroyRecursive(current.GetChild(i), isRoot: false, toDestroy);
         }
 
+        internal static bool UsesBoneSkinning(SkinnedMeshRenderer smr)
+        {
+            if (smr == null || smr.sharedMesh == null)
+                return false;
+
+            Transform[] bones = smr.bones;
+            if (bones == null || bones.Length == 0)
+                return false;
+
+            Matrix4x4[] bindposes = smr.sharedMesh.bindposes;
+            return bindposes != null && bindposes.Length > 0;
+        }
+
         private static void BakeSkinnedMeshes(
             Transform root,
             string ownerPartName,
@@ -613,15 +626,19 @@ namespace Vulcan.Rebuild
                 if (wasLit)
                     litRenderers.Remove(smr);
 
+                bool hasBones = UsesBoneSkinning(smr);
                 var baked = new Mesh { name = smr.name + "_Baked" };
                 smr.BakeMesh(baked);
 
-                // Unity 2019 BakeMesh bakes lossyScale into vertices; unscale to avoid double-scaling.
+                // Bone-rigged BakeMesh bakes world bone lossyScale into vertices; pure blendshape meshes do not.
                 Vector3 lossy = smr.transform.lossyScale;
                 if (
-                    Mathf.Abs(lossy.x - 1f) > 1e-4f
-                    || Mathf.Abs(lossy.y - 1f) > 1e-4f
-                    || Mathf.Abs(lossy.z - 1f) > 1e-4f
+                    hasBones
+                    && (
+                        Mathf.Abs(lossy.x - 1f) > 1e-4f
+                        || Mathf.Abs(lossy.y - 1f) > 1e-4f
+                        || Mathf.Abs(lossy.z - 1f) > 1e-4f
+                    )
                 )
                 {
                     Vector3 inv = new Vector3(

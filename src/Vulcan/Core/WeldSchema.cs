@@ -69,6 +69,7 @@ namespace Vulcan.Core
         public List<string> DisabledColliderPaths = new List<string>();
         public List<string> EnabledColliderPaths = new List<string>();
         public List<TransformOverrideDef> TransformOverrides = new List<TransformOverrideDef>();
+        public List<BlendShapeOverrideDef> BlendShapeOverrides = new List<BlendShapeOverrideDef>();
         public List<MaterialOverrideDef> MaterialOverrides = new List<MaterialOverrideDef>();
         public List<LitRendererDef> LitRenderers = new List<LitRendererDef>();
 
@@ -101,6 +102,8 @@ namespace Vulcan.Core
 
             foreach (TransformOverrideDef xform in TransformOverrides)
                 xform.Save(node.AddNode("XFORM"));
+            foreach (BlendShapeOverrideDef blend in BlendShapeOverrides)
+                blend.Save(node.AddNode("BLEND"));
             foreach (MaterialOverrideDef mat in MaterialOverrides)
                 mat.Save(node.AddNode("MAT"));
             foreach (LitRendererDef lit in LitRenderers)
@@ -140,6 +143,8 @@ namespace Vulcan.Core
 
             foreach (ConfigNode xn in node.GetNodes("XFORM"))
                 def.TransformOverrides.Add(TransformOverrideDef.Load(xn));
+            foreach (ConfigNode bn in node.GetNodes("BLEND"))
+                def.BlendShapeOverrides.Add(BlendShapeOverrideDef.Load(bn));
             foreach (ConfigNode mn in node.GetNodes("MAT"))
                 def.MaterialOverrides.Add(MaterialOverrideDef.Load(mn));
             foreach (ConfigNode ln in node.GetNodes("LIT"))
@@ -486,6 +491,48 @@ namespace Vulcan.Core
             {
                 def.HasScale = true;
                 def.Scale = scale;
+            }
+            return def;
+        }
+    }
+
+    public sealed class BlendShapeOverrideDef
+    {
+        public string Path;
+        public List<KeyValuePair<int, float>> Weights = new List<KeyValuePair<int, float>>();
+
+        public void Save(ConfigNode node)
+        {
+            node.AddValue("path", Path ?? "");
+            var inv = CultureInfo.InvariantCulture;
+            for (int i = 0; i < Weights.Count; i++)
+            {
+                node.AddValue(
+                    "w",
+                    string.Format(inv, "{0}:{1}", Weights[i].Key, ConfigFormat.Float(Weights[i].Value))
+                );
+            }
+        }
+
+        public static BlendShapeOverrideDef Load(ConfigNode node)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var def = new BlendShapeOverrideDef { Path = node.GetValue("path") ?? "" };
+            foreach (string raw in node.GetValues("w"))
+            {
+                if (string.IsNullOrEmpty(raw))
+                    continue;
+                int colon = raw.IndexOf(':');
+                if (colon <= 0 || colon >= raw.Length - 1)
+                    continue;
+                if (
+                    int.TryParse(raw.Substring(0, colon), NumberStyles.Integer, inv, out int idx)
+                    && idx >= 0
+                    && ConfigFormat.TryParseFloat(raw.Substring(colon + 1), out float weight)
+                )
+                {
+                    def.Weights.Add(new KeyValuePair<int, float>(idx, weight));
+                }
             }
             return def;
         }

@@ -390,6 +390,7 @@ namespace Vulcan.Rebuild
             // Replay diffs before destroying inactive objects so child-index paths match the prefab.
             ApplyShownPaths(clonedModelGo.transform, source.ShownPaths);
             ApplyTransformOverrides(clonedModelGo.transform, source.TransformOverrides);
+            ApplyBlendShapeOverrides(clonedModelGo.transform, source.BlendShapeOverrides);
             ApplyMaterialOverrides(clonedModelGo.transform, source.MaterialOverrides, ownerPartName, materialCache, runtimeTexCache);
             RegisterLitRenderers(clonedModelGo.transform, source.LitRenderers, litRenderers);
             ApplyEnabledRenderers(clonedModelGo.transform, source.EnabledRendererPaths);
@@ -739,6 +740,29 @@ namespace Vulcan.Rebuild
                     target.localRotation = ov.Rotation;
                 if (ov.HasScale)
                     target.localScale = ov.Scale;
+            }
+        }
+
+        private static void ApplyBlendShapeOverrides(
+            Transform modelRoot,
+            List<BlendShapeOverrideDef> overrides
+        )
+        {
+            for (int i = 0; i < overrides.Count; i++)
+            {
+                BlendShapeOverrideDef ov = overrides[i];
+                Transform target = ResolveIndexPath(modelRoot, ov.Path);
+                SkinnedMeshRenderer smr = target?.GetComponent<SkinnedMeshRenderer>();
+                if (smr == null || smr.sharedMesh == null)
+                    continue;
+
+                int shapeCount = smr.sharedMesh.blendShapeCount;
+                for (int w = 0; w < ov.Weights.Count; w++)
+                {
+                    int idx = ov.Weights[w].Key;
+                    if (idx >= 0 && idx < shapeCount)
+                        smr.SetBlendShapeWeight(idx, ov.Weights[w].Value);
+                }
             }
         }
 

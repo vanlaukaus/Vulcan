@@ -106,7 +106,7 @@ namespace Vulcan.Capture
                     continue;
                 }
 
-                if (WeldValidator.IsSupportedProceduralPart(part) || HasRuntimeSplitMeshes(part))
+                if (WeldValidator.IsSupportedProceduralPart(part) || HasRuntimeModifiedHierarchy(part))
                 {
                     VulcanLog.Trace($"CaptureAll: CaptureProceduralPart '{pName}'");
                     ProceduralSourceDef procDef = ProceduralMeshCapturer.CaptureProceduralPart(
@@ -140,17 +140,31 @@ namespace Vulcan.Capture
             return bundle;
         }
 
-        private static bool HasRuntimeSplitMeshes(Part part)
+        private static int _partTriggersLayer = -1;
+        private static int _wheelCollidersLayer = -1;
+        private static bool _layersInitialized;
+
+        private static void EnsureLayers()
+        {
+            if (_layersInitialized)
+                return;
+            _partTriggersLayer = LayerMask.NameToLayer("Part Triggers");
+            _wheelCollidersLayer = LayerMask.NameToLayer("WheelColliders");
+            _layersInitialized = true;
+        }
+
+        private static bool HasRuntimeModifiedHierarchy(Part part)
         {
             Transform liveModel = part?.transform?.Find("model");
             Transform prefabModel = part?.partInfo?.partPrefab?.transform?.Find("model");
             if (liveModel == null || prefabModel == null)
                 return false;
 
-            return HasRuntimeSplitMeshesRecursive(liveModel, prefabModel, isModelRoot: true);
+            EnsureLayers();
+            return HasRuntimeModifiedHierarchyRecursive(liveModel, prefabModel, isModelRoot: true);
         }
 
-        private static bool HasRuntimeSplitMeshesRecursive(
+        private static bool HasRuntimeModifiedHierarchyRecursive(
             Transform live,
             Transform prefab,
             bool isModelRoot
@@ -193,6 +207,7 @@ namespace Vulcan.Capture
                 bucket.Add(lc);
             }
 
+            var matchedLive = new HashSet<Transform>();
             var seen = new Dictionary<string, int>(StringComparer.Ordinal);
             for (int i = 0; i < prefab.childCount; i++)
             {
@@ -206,11 +221,95 @@ namespace Vulcan.Capture
                 else if (i < live.childCount && live.GetChild(i).name == pc.name)
                     matched = live.GetChild(i);
 
-                if (matched != null && HasRuntimeSplitMeshesRecursive(matched, pc, isModelRoot: false))
+                if (matched != null)
+                {
+                    matchedLive.Add(matched);
+                    if (HasRuntimeModifiedHierarchyRecursive(matched, pc, isModelRoot: false))
+                        return true;
+                }
+            }
+
+            // Detect runtime-instantiated submodels (e.g. SSTUModularPart swapped adapters/cores)
+            // that have no counterpart on the source prefab.
+            for (int i = 0; i < live.childCount; i++)
+            {
+                Transform lc = live.GetChild(i);
+                if (!matchedLive.Contains(lc) && HasNonFxVisualRendererRecursive(lc))
                     return true;
             }
 
             return false;
+        }
+
+        private static bool HasNonFxVisualRendererRecursive(Transform t)
+        {
+            if (t == null || t.GetComponent<Part>() != null)
+                return false;
+
+            GameObject go = t.gameObject;
+            if (
+                !go.activeSelf
+                || go.CompareTag("Icon_Only")
+                || go.CompareTag("Airlock")
+                || go.CompareTag("Ladder")
+                || (_partTriggersLayer >= 0 && go.layer == _partTriggersLayer)
+                || (_wheelCollidersLayer >= 0 && go.layer == _wheelCollidersLayer)
+            )
+            {
+                return false;
+            }
+
+            MeshRenderer mr = t.GetComponent<MeshRenderer>();
+            if (mr != null && mr.enabled)
+            {
+                Mesh mesh = t.GetComponent<MeshFilter>()?.sharedMesh;
+                if (mesh != null && mesh.isReadable && mesh.vertexCount > 0 && HasNonFxMaterial(mr.sharedMaterials))
+                    return true;
+            }
+
+            SkinnedMeshRenderer smr = t.GetComponent<SkinnedMeshRenderer>();
+            if (smr != null && smr.enabled)
+            {
+                Mesh mesh = smr.sharedMesh;
+                if (mesh != null && mesh.vertexCount > 0 && HasNonFxMaterial(smr.sharedMaterials))
+                    return true;
+            }
+
+            for (int i = 0; i < t.childCount; i++)
+            {
+                if (HasNonFxVisualRendererRecursive(t.GetChild(i)))
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static bool HasNonFxMaterial(Material[] mats)
+        {
+            if (mats == null || mats.Length == 0)
+                return false;
+
+            for (int i = 0; i < mats.Length; i++)
+            {
+                Material m = mats[i];
+                if (m == null || m.shader == null)
+                    continue;
+                if (!IsFxShaderName(m.shader.name))
+                    return true;
+            }
+            return false;
+        }
+
+        internal static bool IsFxShaderName(string shaderName)
+        {
+            if (string.IsNullOrEmpty(shaderName))
+                return false;
+
+            return shaderName.StartsWith("Waterfall/", StringComparison.OrdinalIgnoreCase)
+                || shaderName.StartsWith("Particles/", StringComparison.OrdinalIgnoreCase)
+                || shaderName.StartsWith("KSP/Particles/", StringComparison.OrdinalIgnoreCase)
+                || shaderName.StartsWith("KSP/Emissive/Particles/", StringComparison.OrdinalIgnoreCase)
+                || shaderName.StartsWith("ConformalDecals/", StringComparison.OrdinalIgnoreCase);
         }
 
         public static MaterialOverrideDef CaptureFullMaterial(
@@ -843,6 +942,9 @@ namespace Vulcan.Capture
             if (!prefabRend.enabled)
                 def.EnabledRendererPaths.Add(path);
 
+            if (liveRend is SkinnedMeshRenderer liveSmr && prefabRend is SkinnedMeshRenderer prefabSmr)
+                CaptureBlendShapeDiff(liveSmr, prefabSmr, path, def);
+
             bool hasColorChanger = colorChangers.TryGetValue(liveRend, out ColorChangerInfo ccInfo);
             TechnicolorOverride? tcOverride = null;
             if (technicolorOverrides != null && technicolorOverrides.TryGetValue(liveRend, out TechnicolorOverride tcVal))
@@ -903,6 +1005,37 @@ namespace Vulcan.Capture
                 if (matDiff != null && !matDiff.IsEmpty)
                     def.MaterialOverrides.Add(matDiff);
             }
+        }
+
+        private static void CaptureBlendShapeDiff(
+            SkinnedMeshRenderer liveSmr,
+            SkinnedMeshRenderer prefabSmr,
+            string path,
+            WeldSourceDef def
+        )
+        {
+            Mesh liveMesh = liveSmr.sharedMesh;
+            if (liveMesh == null || liveMesh.blendShapeCount <= 0)
+                return;
+
+            int liveCount = liveMesh.blendShapeCount;
+            int prefabCount = prefabSmr.sharedMesh != null ? prefabSmr.sharedMesh.blendShapeCount : 0;
+            BlendShapeOverrideDef blendDef = null;
+
+            for (int i = 0; i < liveCount; i++)
+            {
+                float liveWeight = liveSmr.GetBlendShapeWeight(i);
+                float prefabWeight = i < prefabCount ? prefabSmr.GetBlendShapeWeight(i) : 0f;
+                if (Mathf.Abs(liveWeight - prefabWeight) <= FloatEpsilon)
+                    continue;
+
+                if (blendDef == null)
+                    blendDef = new BlendShapeOverrideDef { Path = path };
+                blendDef.Weights.Add(new KeyValuePair<int, float>(i, liveWeight));
+            }
+
+            if (blendDef != null)
+                def.BlendShapeOverrides.Add(blendDef);
         }
 
         private static MaterialOverrideDef DiffMaterial(
