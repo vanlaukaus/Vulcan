@@ -1,6 +1,6 @@
 # Vulcan
 
-Vulcan is a runtime part-welding plugin for Kerbal Space Program (1.12.5 / Unity 2019.4, with compatibility for KSP Retooled 1.13.1 / Unity 6). In KSP, every part on a vessel is simulated as an independent Unity Rigidbody joined by PhysX joints; vessels with hundreds or thousands of parts become CPU-bound in physics integration, joint solving, and per-part draw calls. 
+Vulcan is a runtime part-welding plugin for Kerbal Space Program (1.12.5 / Unity 2019.4, with compatibility for KSP Retooled 1.13.x / Unity 6). In KSP, every part on a vessel is simulated as an independent Unity Rigidbody joined by PhysX joints; vessels with hundreds or thousands of parts become CPU-bound in physics integration, joint solving, and per-part draw calls. 
 
 Vulcan collapses an arbitrary connected subtree of parts in the VAB/SPH into a single native KSP Part while preserving visual fidelity, attachment nodes, colliders, TweakScale Rescaled scaling, part/texture variants (stock, B9PartSwitch, Reforged, Technicolor), procedural meshes, ConformalDecals, unified cabin window lights, and an opt-in set of aggregated functional modules. Welding executes in-session without restarting the game and persists cleanly across restarts as standard GameData assets.
 
