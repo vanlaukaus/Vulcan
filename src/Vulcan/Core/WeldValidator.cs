@@ -94,6 +94,7 @@ namespace Vulcan.Core
                 "TankContentSwitcher",
                 "WingProcedural",
                 "WingManipulator",
+                "KOSNameTag",
             };
 
         public static bool IsSupportedProceduralPart(Part part)

@@ -262,9 +262,8 @@ namespace Vulcan.Core
             if (width <= 0 || height <= 0)
                 return null;
 
-            if (tex is Texture2D t2d && t2d.isReadable)
-                return t2d.GetPixels32();
-
+            // Always read back from the GPU: GPU-only uploads (e.g. ConformalDecals' Graphics.CopyTexture)
+            // leave isReadable Texture2D CPU buffers uninitialized (0xCD grey).
             RenderTextureReadWrite rw = isLinear
                 ? RenderTextureReadWrite.Linear
                 : RenderTextureReadWrite.Default;

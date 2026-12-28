@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Reflection;
 using UnityEngine;
 using Vulcan.Core;
 
@@ -140,6 +141,24 @@ namespace Vulcan.Capture
             public bool AllHaveMassLimit;
         }
 
+        private struct MechJebSummary
+        {
+            public int PartCount;
+            public ConfigNode TemplateModuleNode;
+        }
+
+        private struct KosSummary
+        {
+            public int PartCount;
+            public int TotalDiskSpace;
+            public float BestEcPerInstruction;
+            public float BestEcPerBytePerSecond;
+            public float DiskSpaceCostFactor;
+            public float DiskSpaceMassFactor;
+            public string BootFile;
+            public string NameTag;
+        }
+
         public static List<DetectedModuleInfo> InspectSubtree(Part rootPart, List<Part> parts)
         {
             var detected = new List<DetectedModuleInfo>();
@@ -270,6 +289,32 @@ namespace Vulcan.Capture
                 );
             }
 
+            MechJebSummary mj = CollectMechJeb(parts);
+            if (mj.PartCount > 0)
+            {
+                detected.Add(
+                    new DetectedModuleInfo
+                    {
+                        Kind = PreservedModuleKind.MechJeb,
+                        PartCount = mj.PartCount,
+                        CheckboxLabel = $"MechJeb2 ({mj.PartCount}p — autopilot core)",
+                    }
+                );
+            }
+
+            KosSummary kos = CollectKos(parts);
+            if (kos.PartCount > 0)
+            {
+                detected.Add(
+                    new DetectedModuleInfo
+                    {
+                        Kind = PreservedModuleKind.Kos,
+                        PartCount = kos.PartCount,
+                        CheckboxLabel = $"kOS Processor ({kos.PartCount}p — {FormatBytes(kos.TotalDiskSpace)})",
+                    }
+                );
+            }
+
             return detected;
         }
 
@@ -313,6 +358,12 @@ namespace Vulcan.Capture
 
             if (selected.Contains(PreservedModuleKind.InventoryPart))
                 EmitInventoryPart(parts, result);
+
+            if (selected.Contains(PreservedModuleKind.MechJeb))
+                EmitMechJeb(parts, result);
+
+            if (selected.Contains(PreservedModuleKind.Kos))
+                EmitKos(parts, result);
 
             return result;
         }
@@ -1301,6 +1352,353 @@ namespace Vulcan.Capture
                 mod.AddValue("massLimit", ConfigFormat.Float(sum.TotalMassLimit));
             result.ModuleNodes.Add(mod);
             result.PreservedSummary.Add($"Inventory({sum.TotalSlots} slots)");
+        }
+
+        private static MechJebSummary CollectMechJeb(List<Part> parts)
+        {
+            var sum = new MechJebSummary();
+            bool hasLocalSettingsTemplate = false;
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                Part part = parts[i];
+                if (part?.Modules == null)
+                    continue;
+
+                bool found = false;
+                for (int m = 0; m < part.Modules.Count; m++)
+                {
+                    PartModule mod = part.Modules[m];
+                    if (mod != null && string.Equals(mod.moduleName, "MechJebCore", StringComparison.Ordinal))
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+
+                if (!found)
+                    continue;
+
+                sum.PartCount++;
+
+                if (!hasLocalSettingsTemplate)
+                {
+                    ConfigNode cfgMod = FindModuleConfigNode(part, "MechJebCore");
+                    if (cfgMod != null)
+                    {
+                        bool hasSettings = cfgMod.HasNode("MechJebLocalSettings");
+                        if (sum.TemplateModuleNode == null || hasSettings)
+                        {
+                            sum.TemplateModuleNode = cfgMod;
+                            hasLocalSettingsTemplate = hasSettings;
+                        }
+                    }
+                }
+            }
+
+            return sum;
+        }
+
+        private static void EmitMechJeb(List<Part> parts, AggregatedModuleResult result)
+        {
+            MechJebSummary sum = CollectMechJeb(parts);
+            if (sum.PartCount == 0)
+                return;
+
+            result.ModuleNodes.Add(BuildMechJebModuleNode(sum.TemplateModuleNode));
+            result.PreservedSummary.Add("MechJeb2");
+        }
+
+        internal static ConfigNode BuildMechJebModuleNode(ConfigNode templateModuleNode)
+        {
+            var mod = new ConfigNode("MODULE");
+            mod.AddValue("name", "MechJebCore");
+
+            if (templateModuleNode != null)
+            {
+                for (int i = 0; i < templateModuleNode.values.Count; i++)
+                {
+                    ConfigNode.Value val = templateModuleNode.values[i];
+                    if (!string.Equals(val.name, "name", StringComparison.OrdinalIgnoreCase))
+                        mod.AddValue(val.name, val.value);
+                }
+
+                ConfigNode localSettings = templateModuleNode.GetNode("MechJebLocalSettings");
+                if (localSettings != null)
+                    mod.AddNode(localSettings.CreateCopy());
+            }
+
+            return mod;
+        }
+
+        private static KosSummary CollectKos(List<Part> parts)
+        {
+            const float defaultEcPerInstruction = 0.000004f;
+            const float defaultCostFactor = 0.0244140625f;
+            const float defaultMassFactor = 0.0000000048829f;
+
+            var sum = new KosSummary
+            {
+                BestEcPerInstruction = float.PositiveInfinity,
+                BestEcPerBytePerSecond = float.PositiveInfinity,
+                DiskSpaceCostFactor = defaultCostFactor,
+                DiskSpaceMassFactor = defaultMassFactor,
+            };
+
+            long totalDisk = 0;
+            int largestCoreDisk = -1;
+            string rootTag = null;
+            string kosPartTag = null;
+            string anyPartTag = null;
+
+            for (int i = 0; i < parts.Count; i++)
+            {
+                Part part = parts[i];
+                if (part?.Modules == null)
+                    continue;
+
+                bool partHasKos = false;
+                string partTag = null;
+
+                for (int m = 0; m < part.Modules.Count; m++)
+                {
+                    PartModule mod = part.Modules[m];
+                    if (mod == null)
+                        continue;
+
+                    if (string.Equals(mod.moduleName, "KOSNameTag", StringComparison.Ordinal))
+                    {
+                        if (
+                            string.IsNullOrEmpty(partTag)
+                            && TryReadStringMember(mod, "nameTag", out string tag)
+                            && !string.IsNullOrWhiteSpace(tag)
+                        )
+                        {
+                            partTag = tag.Trim();
+                        }
+                        continue;
+                    }
+
+                    if (!string.Equals(mod.moduleName, "kOSProcessor", StringComparison.Ordinal))
+                        continue;
+
+                    if (!partHasKos)
+                    {
+                        sum.PartCount++;
+                        partHasKos = true;
+                    }
+
+                    int disk = 0;
+                    if (!TryReadIntMember(mod, "diskSpace", out disk) || disk <= 0)
+                    {
+                        if (!TryReadIntMember(mod, "baseDiskSpace", out disk) || disk <= 0)
+                            disk = 1024;
+                    }
+                    totalDisk += disk;
+
+                    if (TryReadFloatMember(mod, "ECPerInstruction", out float ecInstr) && ecInstr >= 0f && !float.IsNaN(ecInstr))
+                    {
+                        if (ecInstr < sum.BestEcPerInstruction)
+                            sum.BestEcPerInstruction = ecInstr;
+                    }
+
+                    if (TryReadFloatMember(mod, "ECPerBytePerSecond", out float ecByte) && ecByte >= 0f && !float.IsNaN(ecByte))
+                    {
+                        if (ecByte < sum.BestEcPerBytePerSecond)
+                            sum.BestEcPerBytePerSecond = ecByte;
+                    }
+
+                    if (disk > largestCoreDisk)
+                    {
+                        largestCoreDisk = disk;
+                        if (TryReadFloatMember(mod, "diskSpaceCostFactor", out float cf) && cf >= 0f && !float.IsNaN(cf))
+                            sum.DiskSpaceCostFactor = cf;
+                        if (TryReadFloatMember(mod, "diskSpaceMassFactor", out float mf) && mf >= 0f && !float.IsNaN(mf))
+                            sum.DiskSpaceMassFactor = mf;
+                    }
+
+                    if (
+                        string.IsNullOrEmpty(sum.BootFile)
+                        && TryReadStringMember(mod, "bootFile", out string boot)
+                        && !string.IsNullOrWhiteSpace(boot)
+                        && !string.Equals(boot.Trim(), "None", StringComparison.OrdinalIgnoreCase)
+                    )
+                    {
+                        sum.BootFile = boot.Trim();
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(partTag))
+                {
+                    if (i == 0 && rootTag == null)
+                        rootTag = partTag;
+                    if (partHasKos && kosPartTag == null)
+                        kosPartTag = partTag;
+                    if (anyPartTag == null)
+                        anyPartTag = partTag;
+                }
+            }
+
+            if (sum.PartCount > 0)
+            {
+                if (totalDisk <= 0)
+                    totalDisk = 1024;
+                sum.TotalDiskSpace = totalDisk > int.MaxValue ? int.MaxValue : (int)totalDisk;
+
+                if (float.IsInfinity(sum.BestEcPerInstruction))
+                    sum.BestEcPerInstruction = defaultEcPerInstruction;
+                if (float.IsInfinity(sum.BestEcPerBytePerSecond))
+                    sum.BestEcPerBytePerSecond = 0f;
+
+                sum.NameTag = rootTag ?? kosPartTag ?? anyPartTag;
+            }
+
+            return sum;
+        }
+
+        private static void EmitKos(List<Part> parts, AggregatedModuleResult result)
+        {
+            KosSummary sum = CollectKos(parts);
+            if (sum.PartCount == 0)
+                return;
+
+            result.ModuleNodes.Add(
+                BuildKosProcessorModuleNode(
+                    sum.TotalDiskSpace,
+                    sum.BestEcPerBytePerSecond,
+                    sum.BestEcPerInstruction,
+                    sum.DiskSpaceCostFactor,
+                    sum.DiskSpaceMassFactor,
+                    sum.BootFile
+                )
+            );
+            result.ModuleNodes.Add(BuildKosNameTagModuleNode(sum.NameTag));
+            result.PreservedSummary.Add($"kOS({FormatBytes(sum.TotalDiskSpace)})");
+        }
+
+        internal static ConfigNode BuildKosProcessorModuleNode(
+            int totalDiskSpace,
+            float ecPerBytePerSecond,
+            float ecPerInstruction,
+            float diskSpaceCostFactor,
+            float diskSpaceMassFactor,
+            string bootFile
+        )
+        {
+            var inv = CultureInfo.InvariantCulture;
+            var mod = new ConfigNode("MODULE");
+            mod.AddValue("name", "kOSProcessor");
+            mod.AddValue("diskSpace", totalDiskSpace.ToString(inv));
+            // Match baseDiskSpace to diskSpace and zero base cost/mass so kOS does not
+            // double-charge upgrade mass or cost already included in the welded part totals.
+            mod.AddValue("baseDiskSpace", totalDiskSpace.ToString(inv));
+            mod.AddValue("baseModuleCost", "0");
+            mod.AddValue("baseModuleMass", "0");
+            mod.AddValue("ECPerBytePerSecond", ConfigFormat.Float(ecPerBytePerSecond));
+            mod.AddValue("ECPerInstruction", ConfigFormat.Float(ecPerInstruction));
+            mod.AddValue("diskSpaceCostFactor", ConfigFormat.Float(diskSpaceCostFactor));
+            mod.AddValue("diskSpaceMassFactor", ConfigFormat.Float(diskSpaceMassFactor));
+            if (!string.IsNullOrEmpty(bootFile))
+                mod.AddValue("bootFile", bootFile);
+            return mod;
+        }
+
+        internal static ConfigNode BuildKosNameTagModuleNode(string nameTag)
+        {
+            var mod = new ConfigNode("MODULE");
+            mod.AddValue("name", "KOSNameTag");
+            if (!string.IsNullOrEmpty(nameTag))
+                mod.AddValue("nameTag", nameTag);
+            return mod;
+        }
+
+        private static ConfigNode FindModuleConfigNode(Part part, string moduleName)
+        {
+            ConfigNode partCfg = part?.partInfo?.partConfig;
+            if (partCfg == null)
+                return null;
+
+            ConfigNode[] modNodes = partCfg.GetNodes("MODULE");
+            for (int i = 0; i < modNodes.Length; i++)
+            {
+                if (string.Equals(modNodes[i].GetValue("name"), moduleName, StringComparison.Ordinal))
+                    return modNodes[i];
+            }
+            return null;
+        }
+
+        private static bool TryReadIntMember(object obj, string name, out int value)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            value = 0;
+            if (obj == null)
+                return false;
+
+            Type t = obj.GetType();
+            FieldInfo f = t.GetField(name, flags);
+            object raw = f != null ? f.GetValue(obj) : t.GetProperty(name, flags)?.GetValue(obj, null);
+            if (raw is int i)
+            {
+                value = i;
+                return true;
+            }
+            if (raw is long l)
+            {
+                value = l > int.MaxValue ? int.MaxValue : (int)l;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryReadFloatMember(object obj, string name, out float value)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            value = 0f;
+            if (obj == null)
+                return false;
+
+            Type t = obj.GetType();
+            FieldInfo f = t.GetField(name, flags);
+            object raw = f != null ? f.GetValue(obj) : t.GetProperty(name, flags)?.GetValue(obj, null);
+            if (raw is float fl)
+            {
+                value = fl;
+                return true;
+            }
+            if (raw is double d)
+            {
+                value = (float)d;
+                return true;
+            }
+            return false;
+        }
+
+        private static bool TryReadStringMember(object obj, string name, out string value)
+        {
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance;
+            value = null;
+            if (obj == null)
+                return false;
+
+            Type t = obj.GetType();
+            FieldInfo f = t.GetField(name, flags);
+            object raw = f != null ? f.GetValue(obj) : t.GetProperty(name, flags)?.GetValue(obj, null);
+            if (raw is string s)
+            {
+                value = s;
+                return true;
+            }
+            return false;
+        }
+
+        internal static string FormatBytes(int bytes)
+        {
+            var inv = CultureInfo.InvariantCulture;
+            if (bytes >= 1000000)
+                return string.Format(inv, "{0:0.##} MB", bytes / 1000000.0);
+            if (bytes >= 1000)
+                return string.Format(inv, "{0:0.#} KB", bytes / 1000.0);
+            return string.Format(inv, "{0} B", bytes);
         }
 
         private static void AccumulateResources(

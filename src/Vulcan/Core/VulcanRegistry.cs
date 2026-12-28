@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using UnityEngine;
 using Vulcan.Rebuild;
+using Vulcan.Runtime;
 
 namespace Vulcan.Core
 {
@@ -210,6 +211,8 @@ namespace Vulcan.Core
                 if (file != null)
                     partsDir.files.Remove(file);
             }
+
+            JanitorsClosetBridge.UnregisterDeletedPart(ap);
 
             if (OwnedAssetsByPart.TryGetValue(name, out List<UnityEngine.Object> ownedAssets))
             {

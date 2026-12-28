@@ -28,11 +28,17 @@ namespace Vulcan.Capture
         private static FieldInfo _useBaseNormalField;
         private static FieldInfo _targetsField;
 
+        private static bool _shaderIdsResolved;
+        private static int _projectionMatrixId;
+        private static int _decalNormalId;
+        private static int _decalTangentId;
+
         private static Type _targetType;
         private static FieldInfo _targetTransformField;
         private static FieldInfo _targetRendererField;
         private static FieldInfo _targetMeshField;
         private static FieldInfo _projectionEnabledField;
+        private static FieldInfo _decalMpbField;
 
         private static bool _blankNormalResolved;
         private static FieldInfo _blankNormalField;
@@ -113,21 +119,41 @@ namespace Vulcan.Capture
                         continue;
                     }
 
-                    // Matches ConformalDecals.ProjectionTarget.Project.
-                    Matrix4x4 projectorToTarget = targetTransform.worldToLocalMatrix * projector.localToWorldMatrix;
-                    Matrix4x4 projectionMatrix = orthoMatrix * projectorToTarget.inverse;
+                    // Prefer ProjectionTarget's live _decalMPB for WYSIWYG parity when tools like
+                    // PreciseEditor or ProceduralParts move transforms without firing PartOffsetting.
+                    Matrix4x4 projectionMatrix;
+                    Vector4 decalNormal;
+                    Vector4 decalTangent;
+                    if (
+                        !TryReadProjectionFromMpb(targetObj, out projectionMatrix, out decalNormal, out decalTangent)
+                        || decalNormal.sqrMagnitude <= 1e-12f
+                        || decalTangent.sqrMagnitude <= 1e-12f
+                    )
+                    {
+                        Matrix4x4 projectorToTarget = targetTransform.worldToLocalMatrix * projector.localToWorldMatrix;
+                        if (!IsValidProjectionMatrix(projectionMatrix))
+                            projectionMatrix = orthoMatrix * projectorToTarget.inverse;
 
-                    Vector3 normalVec = projectorToTarget.MultiplyVector(Vector3.back);
-                    if (normalVec.sqrMagnitude > 1e-12f)
-                        normalVec.Normalize();
-                    else
-                        normalVec = Vector3.back;
+                        if (decalNormal.sqrMagnitude <= 1e-12f)
+                        {
+                            Vector3 normalVec = projectorToTarget.MultiplyVector(Vector3.back);
+                            if (normalVec.sqrMagnitude > 1e-12f)
+                                normalVec.Normalize();
+                            else
+                                normalVec = Vector3.back;
+                            decalNormal = new Vector4(normalVec.x, normalVec.y, normalVec.z, 0f);
+                        }
 
-                    Vector3 tangentVec = projectorToTarget.MultiplyVector(Vector3.right);
-                    if (tangentVec.sqrMagnitude > 1e-12f)
-                        tangentVec.Normalize();
-                    else
-                        tangentVec = Vector3.right;
+                        if (decalTangent.sqrMagnitude <= 1e-12f)
+                        {
+                            Vector3 tangentVec = projectorToTarget.MultiplyVector(Vector3.right);
+                            if (tangentVec.sqrMagnitude > 1e-12f)
+                                tangentVec.Normalize();
+                            else
+                                tangentVec = Vector3.right;
+                            decalTangent = new Vector4(tangentVec.x, tangentVec.y, tangentVec.z, 0f);
+                        }
+                    }
 
                     Mesh culledMesh = ExtractDecalSubmesh(
                         targetMesh,
@@ -174,8 +200,8 @@ namespace Vulcan.Capture
                             Layer = 0,
                             RenderQueue = decalMat.renderQueue,
                             ProjectionMatrix = projectionMatrix,
-                            DecalNormal = new Vector4(normalVec.x, normalVec.y, normalVec.z, 0f),
-                            DecalTangent = new Vector4(tangentVec.x, tangentVec.y, tangentVec.z, 0f),
+                            DecalNormal = decalNormal,
+                            DecalTangent = decalTangent,
                             Material = matDef,
                         }
                     );
@@ -467,6 +493,54 @@ namespace Vulcan.Capture
             _targetRendererField = targetType.GetField("_targetRenderer", AnyInstance);
             _targetMeshField = targetType.GetField("_targetMesh", AnyInstance);
             _projectionEnabledField = targetType.GetField("_projectionEnabled", AnyInstance);
+            _decalMpbField = targetType.GetField("_decalMPB", AnyInstance);
+        }
+
+        private static bool TryReadProjectionFromMpb(
+            object targetObj,
+            out Matrix4x4 projectionMatrix,
+            out Vector4 decalNormal,
+            out Vector4 decalTangent
+        )
+        {
+            projectionMatrix = default;
+            decalNormal = Vector4.zero;
+            decalTangent = Vector4.zero;
+
+            MaterialPropertyBlock mpb = _decalMpbField?.GetValue(targetObj) as MaterialPropertyBlock;
+            if (mpb == null)
+                return false;
+
+            if (!_shaderIdsResolved)
+            {
+                _projectionMatrixId = Shader.PropertyToID("_ProjectionMatrix");
+                _decalNormalId = Shader.PropertyToID("_DecalNormal");
+                _decalTangentId = Shader.PropertyToID("_DecalTangent");
+                _shaderIdsResolved = true;
+            }
+
+            Matrix4x4 m = mpb.GetMatrix(_projectionMatrixId);
+            if (!IsValidProjectionMatrix(m))
+                return false;
+
+            projectionMatrix = m;
+            decalNormal = mpb.GetVector(_decalNormalId);
+            decalTangent = mpb.GetVector(_decalTangentId);
+            return true;
+        }
+
+        internal static bool IsValidProjectionMatrix(Matrix4x4 m)
+        {
+            bool anyNonZero = false;
+            for (int i = 0; i < 16; i++)
+            {
+                float v = m[i];
+                if (float.IsNaN(v) || float.IsInfinity(v))
+                    return false;
+                if (Mathf.Abs(v) > 1e-12f)
+                    anyNonZero = true;
+            }
+            return anyNonZero;
         }
 
         private static Texture2D GetBlankNormal(Assembly cdAssembly)

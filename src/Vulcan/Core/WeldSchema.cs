@@ -31,6 +31,8 @@ namespace Vulcan.Core
         Generator,
         ActiveRadiator,
         InventoryPart,
+        MechJeb,
+        Kos,
     }
 
     public sealed class WeldOptions

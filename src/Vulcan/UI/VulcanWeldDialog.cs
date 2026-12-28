@@ -119,7 +119,7 @@ namespace Vulcan.UI
                     48f
                 ),
                 new DialogGUILabel(() => categoryPicker.BuildHeaderText(), expandW: true, expandH: false),
-                categoryPicker.Grid,
+                categoryPicker.Container,
                 new DialogGUIButton(
                     () => "Attach Nodes: " + FormatNodeMode(options.NodeMode),
                     () => options.NodeMode = (AttachNodeMode)(((int)options.NodeMode + 1) % 3),
@@ -273,7 +273,8 @@ namespace Vulcan.UI
             public const int Padding = 2;
 
             public WeldOptions Options;
-            public DialogGUIGridLayout Grid;
+            public DialogGUIVerticalLayout Container;
+            public List<DialogGUIHorizontalLayout> Rows = new List<DialogGUIHorizontalLayout>();
             public List<CategoryIconCell> Cells = new List<CategoryIconCell>();
             public string HoveredName;
 
@@ -287,16 +288,52 @@ namespace Vulcan.UI
 
             public void AttachPostSpawnVisuals()
             {
-                if (Grid?.uiItem != null)
+                if (Container?.uiItem != null)
                 {
-                    int rows = Mathf.Max(1, (Cells.Count + Columns - 1) / Columns);
+                    int rows = Mathf.Max(1, Rows.Count);
                     float gridHeight = rows * CellHeight + (rows - 1) * Spacing + Padding * 2;
                     LayoutElement le =
-                        Grid.uiItem.GetComponent<LayoutElement>()
-                        ?? Grid.uiItem.AddComponent<LayoutElement>();
+                        Container.uiItem.GetComponent<LayoutElement>()
+                        ?? Container.uiItem.AddComponent<LayoutElement>();
                     le.minHeight = gridHeight;
                     le.preferredHeight = gridHeight;
                     le.flexibleHeight = 0f;
+
+                    var vlg = Container.uiItem.GetComponent<VerticalLayoutGroup>();
+                    if (vlg != null)
+                    {
+                        vlg.childAlignment = TextAnchor.UpperCenter;
+                        vlg.childControlWidth = true;
+                        vlg.childControlHeight = true;
+                        vlg.childForceExpandWidth = true;
+                        vlg.childForceExpandHeight = false;
+                        vlg.spacing = Spacing;
+                    }
+                }
+
+                for (int r = 0; r < Rows.Count; r++)
+                {
+                    GameObject rowGo = Rows[r]?.uiItem;
+                    if (rowGo == null)
+                        continue;
+
+                    var hlg = rowGo.GetComponent<HorizontalLayoutGroup>();
+                    if (hlg != null)
+                    {
+                        hlg.childAlignment = TextAnchor.MiddleCenter;
+                        hlg.childControlWidth = true;
+                        hlg.childControlHeight = true;
+                        hlg.childForceExpandWidth = false;
+                        hlg.childForceExpandHeight = false;
+                        hlg.spacing = Spacing;
+                    }
+
+                    LayoutElement rowLe =
+                        rowGo.GetComponent<LayoutElement>() ?? rowGo.AddComponent<LayoutElement>();
+                    rowLe.minHeight = CellHeight;
+                    rowLe.preferredHeight = CellHeight;
+                    rowLe.flexibleWidth = 1f;
+                    rowLe.flexibleHeight = 0f;
                 }
 
                 for (int i = 0; i < Cells.Count; i++)
@@ -325,6 +362,16 @@ namespace Vulcan.UI
 
                     if (cell.Button?.uiItem != null)
                     {
+                        LayoutElement btnLe =
+                            cell.Button.uiItem.GetComponent<LayoutElement>()
+                            ?? cell.Button.uiItem.AddComponent<LayoutElement>();
+                        btnLe.minWidth = CellWidth;
+                        btnLe.preferredWidth = CellWidth;
+                        btnLe.flexibleWidth = 0f;
+                        btnLe.minHeight = CellHeight;
+                        btnLe.preferredHeight = CellHeight;
+                        btnLe.flexibleHeight = 0f;
+
                         EventTrigger trigger =
                             cell.Button.uiItem.GetComponent<EventTrigger>()
                             ?? cell.Button.uiItem.AddComponent<EventTrigger>();
@@ -346,6 +393,13 @@ namespace Vulcan.UI
                         });
                         trigger.triggers.Add(exitEntry);
                     }
+                }
+
+                if (Container?.uiItem != null)
+                {
+                    var containerRt = Container.uiItem.GetComponent<RectTransform>();
+                    if (containerRt != null)
+                        LayoutRebuilder.ForceRebuildLayoutImmediate(containerRt);
                 }
             }
 
@@ -422,21 +476,38 @@ namespace Vulcan.UI
                 );
             }
 
-            state.Grid = new DialogGUIGridLayout(
-                new RectOffset(
+            var rowLayouts = new List<DialogGUIBase>();
+            for (int start = 0; start < gridButtons.Count; start += CategoryPickerState.Columns)
+            {
+                int count = Mathf.Min(CategoryPickerState.Columns, gridButtons.Count - start);
+                var rowItems = new DialogGUIBase[count];
+                for (int c = 0; c < count; c++)
+                    rowItems[c] = gridButtons[start + c];
+
+                var row = new DialogGUIHorizontalLayout(
+                    sw: true,
+                    sh: false,
+                    sp: CategoryPickerState.Spacing,
+                    pad: new RectOffset(0, 0, 0, 0),
+                    achr: TextAnchor.MiddleCenter,
+                    list: rowItems
+                );
+                state.Rows.Add(row);
+                rowLayouts.Add(row);
+            }
+
+            state.Container = new DialogGUIVerticalLayout(
+                sw: true,
+                sh: false,
+                sp: CategoryPickerState.Spacing,
+                pad: new RectOffset(
                     CategoryPickerState.Padding,
                     CategoryPickerState.Padding,
                     CategoryPickerState.Padding,
                     CategoryPickerState.Padding
                 ),
-                new Vector2(CategoryPickerState.CellWidth, CategoryPickerState.CellHeight),
-                new Vector2(CategoryPickerState.Spacing, CategoryPickerState.Spacing),
-                GridLayoutGroup.Corner.UpperLeft,
-                GridLayoutGroup.Axis.Horizontal,
-                TextAnchor.UpperLeft,
-                GridLayoutGroup.Constraint.FixedColumnCount,
-                CategoryPickerState.Columns,
-                gridButtons.ToArray()
+                achr: TextAnchor.UpperCenter,
+                list: rowLayouts.ToArray()
             );
 
             return state;

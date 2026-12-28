@@ -95,7 +95,7 @@ namespace Vulcan.Runtime
 
             string cfgPath = VulcanRegistry.GetPartCfgAbsPath(partId);
             VulcanLog.Trace($"RuntimeWelder: SaveDiskBlueprint -> '{cfgPath}'");
-            SaveDiskBlueprint(cfgPath, pristinePartNode, diskPartHeader, useModuleManagerNeeds, includeTweakScale);
+            SaveDiskBlueprint(cfgPath, pristinePartNode, diskPartHeader, useModuleManagerNeeds);
             VulcanLog.Trace("RuntimeWelder: SaveDiskBlueprint done");
 
             // ParsePart mutates the ConfigNode in-place, stripping metadata keys.
@@ -136,8 +136,7 @@ namespace Vulcan.Runtime
                         cfgPath,
                         pristinePartNode,
                         diskPartHeader,
-                        useModuleManagerNeeds,
-                        includeTweakScale
+                        useModuleManagerNeeds
                     );
                     VulcanLog.Trace("RuntimeWelder: DragCube OnBaked SaveDiskBlueprint done");
                 }
@@ -283,29 +282,46 @@ namespace Vulcan.Runtime
             rn.AddValue("isTweakable", res.IsTweakable ? "True" : "False");
         }
 
+        private static readonly Dictionary<string, string> OptionalModuleNeedsHeaders =
+            new Dictionary<string, string>(StringComparer.Ordinal)
+            {
+                { "TweakScale", "MODULE:NEEDS[TweakScale]" },
+                { "MechJebCore", "MODULE:NEEDS[MechJeb2]" },
+                { "kOSProcessor", "MODULE:NEEDS[kOS]" },
+                { "KOSNameTag", "MODULE:NEEDS[kOS]" },
+            };
+
+        internal static void ApplyOptionalModuleNeedsHeaders(ConfigNode diskCopy)
+        {
+            if (diskCopy == null)
+                return;
+
+            foreach (ConfigNode mod in diskCopy.GetNodes("MODULE"))
+            {
+                string modName = mod.GetValue("name");
+                if (
+                    !string.IsNullOrEmpty(modName)
+                    && OptionalModuleNeedsHeaders.TryGetValue(modName, out string needsHeader)
+                )
+                {
+                    mod.name = needsHeader;
+                }
+            }
+        }
+
         private static void SaveDiskBlueprint(
             string cfgPath,
             ConfigNode pristinePartNode,
             string diskPartHeader,
-            bool useModuleManagerNeeds,
-            bool includeTweakScale
+            bool useModuleManagerNeeds
         )
         {
             VulcanLog.Trace("SaveDiskBlueprint: pristinePartNode.CreateCopy");
             ConfigNode diskCopy = pristinePartNode.CreateCopy();
             diskCopy.name = diskPartHeader;
 
-            if (useModuleManagerNeeds && includeTweakScale)
-            {
-                foreach (ConfigNode mod in diskCopy.GetNodes("MODULE"))
-                {
-                    if (string.Equals(mod.GetValue("name"), "TweakScale", StringComparison.Ordinal))
-                    {
-                        mod.name = "MODULE:NEEDS[TweakScale]";
-                        break;
-                    }
-                }
-            }
+            if (useModuleManagerNeeds)
+                ApplyOptionalModuleNeedsHeaders(diskCopy);
 
             var wrapper = new ConfigNode();
             wrapper.AddNode(diskCopy);
@@ -410,6 +426,8 @@ namespace Vulcan.Runtime
             var byIcon = KspInternals.GetApFinderByIcon(loader);
             if (byIcon != null && available.iconPrefab != null)
                 byIcon[available.iconPrefab] = available;
+
+            JanitorsClosetBridge.RegisterWeldedPart(available);
 
             return available;
         }
