@@ -427,9 +427,41 @@ namespace Vulcan.Runtime
             if (byIcon != null && available.iconPrefab != null)
                 byIcon[available.iconPrefab] = available;
 
+            RegisterWithResearchAndDevelopment(available);
             JanitorsClosetBridge.RegisterWeldedPart(available);
+            CraftManagerBridge.RegisterWeldedPart(available);
 
             return available;
+        }
+
+        private static void RegisterWithResearchAndDevelopment(AvailablePart available)
+        {
+            if (available == null || ResearchAndDevelopment.Instance == null)
+                return;
+
+            try
+            {
+                string techId = string.IsNullOrEmpty(available.TechRequired)
+                    ? "start"
+                    : available.TechRequired;
+                ProtoTechNode tech = ResearchAndDevelopment.Instance.GetTechState(techId);
+                if (
+                    tech != null
+                    && tech.state == RDTech.State.Available
+                    && tech.partsPurchased != null
+                    && !tech.partsPurchased.Contains(available)
+                )
+                {
+                    tech.partsPurchased.Add(available);
+                }
+            }
+            catch (Exception ex)
+            {
+                VulcanLog.Exception(
+                    $"Failed to register '{available.name}' with ResearchAndDevelopment",
+                    ex
+                );
+            }
         }
 
         private static void RenderPaletteThumbnail(AvailablePart available)

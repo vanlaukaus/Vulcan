@@ -212,7 +212,9 @@ namespace Vulcan.Core
                     partsDir.files.Remove(file);
             }
 
+            UnregisterFromResearchAndDevelopment(ap);
             JanitorsClosetBridge.UnregisterDeletedPart(ap);
+            CraftManagerBridge.UnregisterDeletedPart(ap);
 
             if (OwnedAssetsByPart.TryGetValue(name, out List<UnityEngine.Object> ownedAssets))
             {
@@ -231,6 +233,26 @@ namespace Vulcan.Core
 
             VulcanLog.Info($"Deleted welded part '{name}'.");
             return true;
+        }
+
+        private static void UnregisterFromResearchAndDevelopment(AvailablePart ap)
+        {
+            if (ap == null || ResearchAndDevelopment.Instance == null)
+                return;
+
+            try
+            {
+                string techId = string.IsNullOrEmpty(ap.TechRequired) ? "start" : ap.TechRequired;
+                ProtoTechNode tech = ResearchAndDevelopment.Instance.GetTechState(techId);
+                tech?.partsPurchased?.Remove(ap);
+            }
+            catch (Exception ex)
+            {
+                VulcanLog.Exception(
+                    $"Failed to unregister '{ap.name}' from ResearchAndDevelopment",
+                    ex
+                );
+            }
         }
 
         private static void DeletePartVtexFiles(string partId)

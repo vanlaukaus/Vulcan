@@ -218,7 +218,7 @@ namespace Vulcan.Core
                 VulcanLog.Error($"Failed to build part icon for '{available.name}'; iconPrefab is still null.");
             }
 
-            EnsurePartSize(available);
+            EnsurePartSize(available, forceRebuild);
         }
 
         private static bool BuildPartIconFromClone(PartLoader loader, AvailablePart available)
@@ -434,9 +434,9 @@ namespace Vulcan.Core
             }
         }
 
-        private static void EnsurePartSize(AvailablePart available)
+        private static void EnsurePartSize(AvailablePart available, bool forceRebuild = false)
         {
-            if (available.partSize > 0f || available.partPrefab == null)
+            if ((!forceRebuild && available.partSize > 0f) || available.partPrefab == null)
                 return;
 
             Bounds b = ComputeVisualMeshBounds(available.partPrefab.transform);

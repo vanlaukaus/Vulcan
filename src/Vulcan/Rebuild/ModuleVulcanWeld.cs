@@ -108,6 +108,20 @@ namespace Vulcan.Rebuild
                 return;
             }
 
+            if (!VulcanDeferredLoader.HasCompleted)
+            {
+                string missingShader = FindFirstMissingShader(sources, procSources, decalSources);
+                if (missingShader != null)
+                {
+                    VulcanLog.Info(
+                        $"Deferring welded part '{part.partInfo?.name ?? part.name}' until MainMenu: shader '{missingShader}' is not loaded yet."
+                    );
+                    _pendingBlueprintNode = node.CreateCopy();
+                    VulcanDeferredLoader.Enqueue(this);
+                    return;
+                }
+            }
+
             BuildPrefab(sources, procSources, decalSources, intakeTransforms, liftTransforms, resolved);
         }
 
@@ -635,7 +649,17 @@ namespace Vulcan.Rebuild
             if (materialCache.TryGetValue(key, out Material cached))
                 return cached;
 
-            Shader shader = ShaderResolver.Find(ov.ShaderName) ?? ShaderResolver.Find("KSP/Diffuse");
+            Shader shader = ShaderResolver.Find(ov.ShaderName);
+            if (shader == null)
+            {
+                if (!string.IsNullOrEmpty(ov.ShaderName))
+                {
+                    VulcanLog.Warn(
+                        $"'{ownerPartName}': shader '{ov.ShaderName}' not found; falling back to KSP/Diffuse."
+                    );
+                }
+                shader = ShaderResolver.Find("KSP/Diffuse");
+            }
             var mat = new Material(shader);
             ApplyMaterialProperties(mat, ov, ownerPartName, runtimeTexCache);
             materialCache[key] = mat;
@@ -1089,6 +1113,50 @@ namespace Vulcan.Rebuild
             for (int i = 0; i < liftNodes.Length; i++)
                 list.Add(LiftTransformDef.Load(liftNodes[i]));
             return list;
+        }
+
+        private static string FindFirstMissingShader(
+            List<WeldSourceDef> sources,
+            List<ProceduralSourceDef> procSources,
+            List<DecalSourceDef> decalSources
+        )
+        {
+            var checkedNames = new HashSet<string>(StringComparer.Ordinal);
+
+            for (int i = 0; i < sources.Count; i++)
+            {
+                List<MaterialOverrideDef> overrides = sources[i].MaterialOverrides;
+                for (int j = 0; j < overrides.Count; j++)
+                {
+                    string name = overrides[j].ShaderName;
+                    if (!string.IsNullOrEmpty(name) && checkedNames.Add(name) && ShaderResolver.Find(name) == null)
+                        return name;
+                }
+            }
+
+            for (int i = 0; i < procSources.Count; i++)
+            {
+                List<ProceduralRendererDef> renderers = procSources[i].Renderers;
+                for (int j = 0; j < renderers.Count; j++)
+                {
+                    List<MaterialOverrideDef> mats = renderers[j].Materials;
+                    for (int k = 0; k < mats.Count; k++)
+                    {
+                        string name = mats[k].ShaderName;
+                        if (!string.IsNullOrEmpty(name) && checkedNames.Add(name) && ShaderResolver.Find(name) == null)
+                            return name;
+                    }
+                }
+            }
+
+            for (int i = 0; i < decalSources.Count; i++)
+            {
+                string name = decalSources[i].Material?.ShaderName;
+                if (!string.IsNullOrEmpty(name) && checkedNames.Add(name) && ShaderResolver.Find(name) == null)
+                    return name;
+            }
+
+            return null;
         }
 
         private static bool TryResolveAllSources(
