@@ -5,6 +5,7 @@ obj/
 *.suo
 *.log
 .env
-GameData/Vulcan/Plugins/*.dll
-GameData/Vulcan/Plugins/*.pdb
+GameData/Sinterweld/Plugins/*.dll
+GameData/Sinterweld/Plugins/*.pdb
+GameData/zzzzSinterweldParts/
 GameData/zzzzVulcanParts/
